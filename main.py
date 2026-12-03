@@ -113,7 +113,7 @@ def run_polling_mode(config: Config):
     send_restart_confirmation_sync(config)
 
     async def _run_all():
-        from src.bot.handlers_main import TelegramQuizBot
+        from src.bot.handlers_main import ALLOWED_UPDATES, TelegramQuizBot
         from src.utils.scheduler import AutoQuizScheduler
 
         bot = TelegramQuizBot(quiz_mgr, db_manager=db_mgr)
@@ -168,7 +168,7 @@ def run_polling_mode(config: Config):
             scheduler.start()
             await bot.application.updater.start_polling(
                 drop_pending_updates=True,
-                allowed_updates=["message", "poll_answer", "callback_query", "my_chat_member", "inline_query"],
+                allowed_updates=ALLOWED_UPDATES,       # + chat_member: force-join auto-verify
             )
             bot.run_startup_tasks()
             from src.utils import watchdog

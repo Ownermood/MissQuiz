@@ -15,7 +15,7 @@ from telegram import (
 from telegram.ext import (
     Application, CommandHandler, PollAnswerHandler,
     CallbackQueryHandler, MessageHandler, ChatMemberHandler, InlineQueryHandler,
-    filters, ContextTypes
+    TypeHandler, filters, ContextTypes
 )
 from telegram.constants import ParseMode
 from telegram.error import TelegramError, Forbidden, BadRequest
@@ -35,6 +35,10 @@ from src.bot.group_quiz import GroupQuizMixin
 from src.bot.error_log import post_error
 
 logger = logging.getLogger(__name__)
+
+
+# chat_member: force-join auto-verify (someone joined Villan Community)
+ALLOWED_UPDATES = ["message", "poll_answer", "callback_query", "my_chat_member", "inline_query", "chat_member"]
 
 
 class TelegramQuizBot(
@@ -207,6 +211,7 @@ class TelegramQuizBot(
         await self.application.bot.set_webhook(
             url=webhook_url,
             secret_token=webhook_secret(token),
+            allowed_updates=ALLOWED_UPDATES,
         )
         await self._set_commands()
         logger.info("✅ Bot initialized — webhook configured")
@@ -436,6 +441,12 @@ class TelegramQuizBot(
         app.add_handler(CommandHandler("check",       self.cmd_check))
         app.add_handler(CommandHandler("cleanup",     self.cmd_cleanup))
         app.add_handler(CommandHandler("addadmin",    self.cmd_addadmin))
+
+        # Force-join Villan Community (DM only; groups, polls, inline never gated): before every other group
+        from src.bot.force_join import ForceJoin
+        self._force_join = ForceJoin(self._is_authorized)
+        app.add_handler(TypeHandler(Update, self._force_join.gate), group=-10)
+        app.add_handler(ChatMemberHandler(self._force_join.on_join, ChatMemberHandler.CHAT_MEMBER), group=-9)
 
         # ── Group tracking — three complementary mechanisms ──────────
         # 1. my_chat_member: bot add/remove/promote/demote/restrict
