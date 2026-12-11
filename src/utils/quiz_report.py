@@ -870,6 +870,7 @@ def _je(t: Any) -> str:
         .replace("\n", "\\n")
         .replace("\r", "\\r")
         .replace("\t", "\\t")
+        .replace("</", "<\\/")        # "</script>" in a question can't end the script block
     )
 
 
@@ -1140,7 +1141,7 @@ async def render_quiz_html(quiz: dict, *, mode: str = "exam") -> tuple[bytes, st
             new_correct_index = opts.index(correct_opt)
         except ValueError:
             new_correct_index = 0
-        opts_json = json.dumps(opts, ensure_ascii=False)
+        opts_json = _js_literal(opts)   # "</script>" in an option can't break the page
         q_js_items.append(
             f'{{id:{i},txt:"{_je(q.get("question", ""))}",'
             f'ref:"{_je(q.get("reply_text", ""))}",'
