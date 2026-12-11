@@ -300,13 +300,22 @@ class QuizManager:
             if chat_id == 0:
                 return random.choice(pool)
 
-            recent    = self.recent_questions[chat_id]
-            available = [q for q in pool if q["question"] not in recent]
-            if not available:
-                available = pool
-                logger.info(f"Reset recent questions for chat {chat_id}")
-
-            selected = random.choice(available)
+            recent_set = set(self.recent_questions[chat_id])
+            selected = None
+            # Fast path: a few random picks almost always miss the ~50 recent
+            # ones, so the whole pool isn't scanned on every quiz.
+            if len(pool) > 2 * len(recent_set):
+                for _ in range(20):
+                    q = random.choice(pool)
+                    if q["question"] not in recent_set:
+                        selected = q
+                        break
+            if selected is None:
+                available = [q for q in pool if q["question"] not in recent_set]
+                if not available:
+                    available = pool
+                    logger.info(f"Reset recent questions for chat {chat_id}")
+                selected = random.choice(available)
             self.recent_questions[chat_id].append(selected["question"])
             # (last_question_time was written here for every chat × question and never
             # read anywhere: RAM grew until the next reload. Kept only as an empty attr.)
