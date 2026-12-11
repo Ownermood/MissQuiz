@@ -230,3 +230,77 @@ def test_seen_users_cache_is_pruned():
     b.ensure_user_registered(SimpleNamespace(id=777, username="u", first_name="A", last_name=None,
                                              full_name="A"), source="t")
     assert list(b._seen_users) == [777]
+
+
+# ── WIFU, MODE, web panel, question edit ───────────────────────────────────
+
+async def test_wifu_is_authorized(monkeypatch):
+    import src.core.config as cfg
+    from src.bot.handlers_main import TelegramQuizBot
+    monkeypatch.setattr(cfg, "AUTHORIZED_USERS", [OWNER, 444])
+    b = TelegramQuizBot(MagicMock(), db_manager=MagicMock())
+    b.db.get_all_developers.return_value = []
+    assert await b._is_authorized(444)
+    assert not await b._is_authorized(555)
+
+
+def test_mode_env_wins(monkeypatch):
+    from src.core.config import Config
+    c = Config.load(validate=False)
+    c.webhook_url, c.render_url = "https://x.example", None
+    monkeypatch.setenv("MODE", "polling")
+    assert c.get_mode() == "polling"
+    monkeypatch.setenv("MODE", "")
+    assert c.get_mode() == "webhook"                 # old auto-detect still works
+    c.webhook_url = None
+    monkeypatch.setenv("MODE", "webhook")
+    assert c.get_mode() == "webhook"
+
+
+def test_api_metrics_route(monkeypatch):
+    import src.web.app as web
+    monkeypatch.setenv("ADMIN_API_KEY", "k" * 20)
+    db = MagicMock()
+    db.get_user_analytics.return_value = {"u_total": 12, "u_active_d": 3}
+    db.get_activity_analytics.return_value = {"a_day": 40, "a_day_ok": 30}
+    monkeypatch.setattr(web, "db_manager", db)
+    c = web.app.test_client()
+    assert c.get("/api/metrics").status_code == 401
+    r = c.get("/api/metrics", headers={"X-Admin-Key": "k" * 20})
+    assert r.status_code == 200
+    assert r.get_json() == {"total_users": 12, "active_users_24h": 3,
+                            "qs_d": {"attempts": 40, "correct": 30}}
+
+
+def _qm_with_one_question():
+    from src.core.quiz import QuizManager
+    qm = QuizManager.__new__(QuizManager)
+    qm.questions = [{"id": 5, "question": "Old?", "options": ["a", "b", "c"], "correct_answer": 1,
+                     "category": "GK"}]
+    qm.db = MagicMock()
+    qm.db.update_question.return_value = True
+    return qm
+
+
+def test_partial_edit_keeps_other_fields():
+    qm = _qm_with_one_question()
+    assert qm.edit_question_by_db_id(5, {"question": "New?"})
+    args = qm.db.update_question.call_args
+    assert args.args == (5, "New?", ["a", "b", "c"], 1)
+    assert qm.questions[0]["question"] == "New?" and qm.questions[0]["correct_answer"] == 1
+
+
+@pytest.mark.parametrize("bad", [
+    {"question": "  "}, {"options": ["only one"]}, {"options": "a,b"},
+    {"correct_answer": 3}, {"correct_answer": -1}, {"correct_answer": True}, {"options": ["a", ""]},
+])
+def test_invalid_edit_is_refused(bad):
+    qm = _qm_with_one_question()
+    assert qm.edit_question_by_db_id(5, bad) is False
+    qm.db.update_question.assert_not_called()
+
+
+def test_edit_unknown_question_is_refused():
+    qm = _qm_with_one_question()
+    qm.db.get_question_by_id.return_value = None
+    assert qm.edit_question_by_db_id(99, {"question": "x"}) is False

@@ -128,6 +128,9 @@ class Config:
             str: 'webhook' if webhook_url or render_url is set, 
                  'polling' otherwise.
         """
+        mode = os.environ.get("MODE", "").strip().lower()
+        if mode in ("polling", "webhook"):          # explicit MODE wins (README / .env.example)
+            return mode
         if self.webhook_url or self.render_url:
             return "webhook"
         return "polling"

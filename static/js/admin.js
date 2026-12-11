@@ -272,7 +272,17 @@ async function sendBroadcast() {
   });
 
   const out = document.getElementById('bc-result');
-  if (result.queued) {
+  if (result.status === 'not_sent') {
+    // The web panel only previews: sending (with confirm + undo) is done in Telegram.
+    out.innerHTML = `
+      <div style="background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);
+                  border-radius:8px;padding:14px;font-size:13px">
+        ℹ️ <b>Not sent from the web panel</b><br>
+        👥 Users: <b>${Number(result.users) || 0}</b> · 💬 Groups: <b>${Number(result.groups) || 0}</b><br>
+        <span style="color:var(--muted);font-size:12px">Send it from Telegram: /start → Admin Panel → Broadcast.</span>
+      </div>`;
+    toast('Use Telegram to send the broadcast');
+  } else if (result.queued) {
     out.innerHTML = `
       <div style="background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);
                   border-radius:8px;padding:14px;font-size:13px">

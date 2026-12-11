@@ -405,7 +405,28 @@ class QuizManager:
             raise DatabaseError(f"Failed to delete question {db_id}: {e}") from e
 
     def edit_question_by_db_id(self, db_id: int, data: Dict) -> bool:
+        """Partial edits keep the stored fields (a missing field used to be saved
+        as "" / [] / 0). Invalid question/options/answer are refused."""
         try:
+            if not isinstance(data, dict):
+                return False
+            cur = next((q for q in self.questions if q.get("id") == db_id), None)
+            if cur is None and self.db and hasattr(self.db, "get_question_by_id"):
+                cur = self.db.get_question_by_id(db_id)
+            if not cur:
+                return False
+            data = {**{k: cur.get(k) for k in ("question", "options", "correct_answer", "category")},
+                    **{k: v for k, v in data.items() if v is not None}}
+            if isinstance(data.get("correct_answer"), str) and data["correct_answer"].strip().isdigit():
+                data["correct_answer"] = int(data["correct_answer"])
+            q_text, opts, ans = data.get("question"), data.get("options"), data.get("correct_answer")
+            if not isinstance(q_text, str) or not q_text.strip():
+                return False
+            if not isinstance(opts, list) or not 2 <= len(opts) <= 12 \
+                    or not all(isinstance(o, str) and o.strip() for o in opts):
+                return False
+            if isinstance(ans, bool) or not isinstance(ans, int) or not 0 <= ans < len(opts):
+                return False
             ok = self.db.update_question(
                 db_id,
                 data.get("question", ""),

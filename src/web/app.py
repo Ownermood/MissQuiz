@@ -288,6 +288,26 @@ def api_delete_question(qid):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+@app.route('/api/metrics')
+def api_metrics():
+    """Dashboard numbers (admin.js loadDashboard): users + quiz answers in the last 24h."""
+    if not _check_api_auth():
+        return jsonify({'error': 'Unauthorized'}), 401
+    if not db_manager:
+        return jsonify({'error': 'DB not ready'}), 500
+    try:
+        users = db_manager.get_user_analytics() or {}
+        act = db_manager.get_activity_analytics() or {}
+        return jsonify({
+            'total_users': users.get('u_total', 0),
+            'active_users_24h': users.get('u_active_d', 0),
+            'qs_d': {'attempts': act.get('a_day', 0), 'correct': act.get('a_day_ok', 0)},
+        })
+    except Exception as e:
+        logger.error(f"api_metrics: {e}")
+        return jsonify({'error': 'Internal error'}), 500
+
+
 @app.route('/api/users')
 def api_users():
     if not _check_api_auth():

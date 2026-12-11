@@ -583,7 +583,8 @@ class TelegramQuizBot(
         return uid == OWNER_ID
 
     async def _is_authorized(self, uid: int) -> bool:
-        if self._is_owner(uid):
+        from src.core.config import AUTHORIZED_USERS            # owner + WIFU (second owner)
+        if self._is_owner(uid) or uid in AUTHORIZED_USERS:
             return True
         if self.db:
             try:
