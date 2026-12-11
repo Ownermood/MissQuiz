@@ -140,3 +140,50 @@ async def test_auto_track_and_callback_tracking_run_off_the_event_loop():
     upd = _group_upd()
     await b._auto_track(upd, SimpleNamespace(bot_data={}))
     assert len(seen) == 2 and loop_thread not in seen
+
+
+# ── user stats: no lost updates, no XP for a wrong single answer ────────────
+
+def _stats_db():
+    import mongomock
+    from src.core.database import DatabaseManager
+    db = DatabaseManager.__new__(DatabaseManager)
+    db.users_col = mongomock.MongoClient().db.users
+    db._check_achievements = lambda *a: None
+    return db
+
+
+class _SlowReads:
+    """users collection whose reads take a moment, so a read-then-write race shows up."""
+    def __init__(self, col):
+        self._col = col
+
+    def find_one(self, *a, **k):
+        import time
+        doc = self._col.find_one(*a, **k)
+        time.sleep(0.002)
+        return doc
+
+    def __getattr__(self, name):
+        return getattr(self._col, name)
+
+
+def test_parallel_answers_do_not_lose_xp():
+    from concurrent.futures import ThreadPoolExecutor
+    db = _stats_db()
+    db.users_col = _SlowReads(db.users_col)
+    one = {"correct": 1, "wrong": 0, "skipped": 0, "total": 1, "score": 1, "category": "GK"}
+    with ThreadPoolExecutor(8) as ex:
+        list(ex.map(lambda _: db.record_quiz_result(9, one), range(40)))
+    u = db.users_col.find_one({"user_id": 9})
+    assert u["correct_answers"] == 40
+    assert u["xp"] == 40 * 75                     # 5 + 20 + 50 each, none lost
+    assert u["subject_stats"]["GK"] == {"attempted": 40, "correct": 40}
+
+
+def test_wrong_single_answer_gives_no_xp():
+    db = _stats_db()
+    db.record_quiz_result(9, {"correct": 0, "wrong": 1, "skipped": 0, "total": 1, "score": 0, "category": "GK"})
+    assert db.users_col.find_one({"user_id": 9})["xp"] == 0
+    db.record_quiz_result(9, {"correct": 1, "wrong": 1, "skipped": 0, "total": 2, "score": 1, "category": "GK"})
+    assert db.users_col.find_one({"user_id": 9})["xp"] == 25      # multi-question quiz keeps its +20

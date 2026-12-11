@@ -5,6 +5,7 @@ MongoDB DatabaseManager for Telegram Quiz Bot
 import logging
 import os
 import math
+import threading
 from typing import Optional, List, Dict
 from datetime import datetime, timedelta
 
@@ -25,6 +26,12 @@ def redact_url(url: str) -> str:
     """Hide the password in a connection URL before logging it."""
     import re
     return re.sub(r"(//[^:/@]+):[^@]*@", r"\1:***@", url or "")
+
+
+# record_quiz_result reads a user, computes streak/XP/subject stats, then writes them back.
+# Poll answers run in parallel worker threads, so two answers of the same user could
+# overwrite each other's update. One lock per user stripe serialises that (one process).
+_USER_LOCKS = [threading.Lock() for _ in range(64)]
 
 
 class DatabaseManager:
@@ -496,7 +503,11 @@ class DatabaseManager:
     }
 
     def record_quiz_result(self, user_id: int, result_data: Dict):
-        """Atomic update of all user stats after a quiz ends."""
+        """Update all user stats after a quiz (one answer = a 1-question quiz)."""
+        with _USER_LOCKS[hash(user_id) % len(_USER_LOCKS)]:
+            self._record_quiz_result(user_id, result_data)
+
+    def _record_quiz_result(self, user_id: int, result_data: Dict):
         try:
             correct  = result_data.get("correct",  0)
             wrong    = result_data.get("wrong",    0)
@@ -537,8 +548,8 @@ class DatabaseManager:
 
             # XP calculation
             xp_gain = correct * 5
-            if total > 0:
-                xp_gain += 20  # quiz completed
+            if total > 1 or (total == 1 and correct):
+                xp_gain += 20  # quiz completed (a single wrong answer earns no XP)
             if total > 0 and correct == total:
                 xp_gain += 50  # perfect quiz
 
