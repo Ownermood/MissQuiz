@@ -74,6 +74,8 @@ class SoloQuizSession:
 MIN_Q         = 1                   # questions needed to save
 MAX_Q_PER_SET = 5000                # safety only (MongoDB document size)
 MAX_FILE      = 20 * 1024 * 1024    # Telegram: bots can't download files over 20 MB
+MAX_FILES_AT_ONCE = 2              # files read at the same time per user
+_MQ_READING: Dict[int, int] = {}   # user id → files being read now
 PER_PAGE      = 8                   # quizzes per list page
 
 HELP = (
@@ -916,9 +918,15 @@ class MyQuizMixin:
             # Real Telegram file_id so "📚 Study Material" can send the exact original file
             f_entry = {"file_id": doc.file_id, "file_name": fname,
                        "kind": "document" if msg.document else "photo"}
+            busy = _MQ_READING.get(user.id, 0)
             if doc.file_size and doc.file_size > MAX_FILE:
                 note = "File is too big (over 20 MB) — saved in 📚 Study Material, send a smaller text/PDF for questions."
+            elif busy >= MAX_FILES_AT_ONCE:
+                # One user sending many big files at once would fill the
+                # shared heavy-work pool and slow the bot for everyone.
+                note = "Your other files are still being read. Please send this one again in a minute."
             else:
+                _MQ_READING[user.id] = busy + 1
                 try:
                     from src.bot.file_extract import extract
                     f = await context.bot.get_file(doc.file_id, read_timeout=60)
@@ -927,6 +935,12 @@ class MyQuizMixin:
                 except Exception as e:
                     logger.warning(f"[MYQUIZ] file read failed: {e}")
                     note = "Couldn't download that file. Please send it again."
+                finally:
+                    left = _MQ_READING.get(user.id, 1) - 1
+                    if left > 0:
+                        _MQ_READING[user.id] = left
+                    else:
+                        _MQ_READING.pop(user.id, None)
             if msg.caption and not (text or items):
                 text = msg.caption
         elif msg.text:
@@ -1096,10 +1110,17 @@ class MyQuizMixin:
                 files.append(f_entry)
                 updates["source_files"] = files
                 qs["source_files"] = files
+        save_failed = False
         if updates:
-            await self._mq_db("update_quiz_set", sid, user.id, updates)
+            ok = await self._mq_db("update_quiz_set", sid, user.id, updates)
+            if added and ok is False:          # e.g. the quiz grew past MongoDB's size limit
+                save_failed, added = True, 0
+                questions = list(qs.get("questions") or [])
         qs["questions"], qs["count"] = questions, len(questions)
-        if added:
+        if save_failed:
+            head = ("⚠️ <b>Couldn't save these questions.</b>\n"
+                    "<i>The quiz may be too big. Put the rest in a new quiz.</i>")
+        elif added:
             head = f"✅ <b>+{added} added</b> · now {len(questions)} questions"
         elif parsed:
             head = "ℹ️ <b>Those questions are already in this quiz.</b>"
@@ -1118,7 +1139,15 @@ class MyQuizMixin:
         secs, neg, shuf = int(d.get("secs") or 20), float(d.get("neg") or 0), bool(d.get("shuffle", False))
         sid = await self._mq_db("create_quiz_set", user.id, title[:60], qs_list, secs)
         if not isinstance(sid, str) or not sid:
-            sid = secrets.token_hex(4)
+            # Not saved (DB error or the quiz is too big): keep the draft so
+            # nothing is lost, instead of showing a "saved" card for a quiz
+            # that doesn't exist.
+            context.user_data["mq_draft"] = d
+            d["stage"] = "collect"
+            d["note"] = ("Couldn't save this quiz. If it's very big, remove some questions "
+                         "or split it into two quizzes, then tap Next again.")
+            await self._mq_show(context, d, *self._mq_collect_view(d))
+            return
         extra = {"negative_rate": neg, "shuffle": shuf}
         if files_list:
             extra["source_files"] = files_list

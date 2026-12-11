@@ -13,13 +13,29 @@ logger = logging.getLogger(__name__)
 
 try:
     from pymongo import MongoClient, ASCENDING, DESCENDING
-    from pymongo.errors import BulkWriteError
+    from pymongo.errors import BulkWriteError, DuplicateKeyError
     PYMONGO_AVAILABLE = True
 except ImportError:
     PYMONGO_AVAILABLE = False
     ASCENDING  = 1
     DESCENDING = -1
+
+    class DuplicateKeyError(Exception):
+        pass
     logger.error("pymongo not installed. Run: pip install pymongo")
+
+
+# MongoDB refuses documents over 16 MB. A quiz set stays under this so a
+# huge quiz fails with a clear message instead of a raw error.
+QUIZ_SET_MAX_BYTES = 15 * 1024 * 1024
+
+
+def quiz_set_too_big(doc: Dict) -> bool:
+    try:
+        import bson
+        return len(bson.encode(doc)) > QUIZ_SET_MAX_BYTES
+    except Exception:
+        return False
 
 
 def redact_url(url: str) -> str:
@@ -340,13 +356,23 @@ class DatabaseManager:
     def create_quiz_set(self, owner: int, title: str, questions: List[Dict], secs: int = 20,
                         source_files: Optional[List[Dict]] = None) -> str:
         import secrets
-        sid = secrets.token_hex(4)
-        self.quiz_sets_col.insert_one({
-            "id": sid, "owner": int(owner), "title": str(title)[:60], "questions": questions,
+        doc = {
+            "id": "", "owner": int(owner), "title": str(title)[:60], "questions": questions,
             "count": len(questions), "secs": int(secs), "plays": 0, "shuffle": False,
             "source_files": list(source_files or []), "created_at": datetime.utcnow().isoformat(),
-        })
-        return sid
+        }
+        if quiz_set_too_big(doc):
+            raise ValueError("quiz set is too big to save")
+        for _ in range(5):          # 8-hex ids can collide once there are many quizzes
+            sid = secrets.token_hex(4)
+            doc["id"] = sid
+            doc.pop("_id", None)
+            try:
+                self.quiz_sets_col.insert_one(doc)
+                return sid
+            except DuplicateKeyError:
+                continue
+        raise RuntimeError("could not get a free quiz id")
 
     def save_quiz_set(self, doc: Dict) -> str:
         """Insert or replace a user's custom quiz set in MongoDB."""
@@ -1244,6 +1270,9 @@ class DatabaseManager:
 
     def update_quiz_set(self, sid: str, owner: int, updates: Dict) -> bool:
         """Update fields (e.g. title, secs, questions) on a user's quiz set."""
+        if "questions" in updates and quiz_set_too_big({"questions": updates["questions"]}):
+            logger.warning(f"update_quiz_set {sid}: questions too big to save")
+            return False
         try:
             res = self.quiz_sets_col.update_one(
                 {"id": str(sid), "owner": int(owner)},
