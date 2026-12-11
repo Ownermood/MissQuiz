@@ -123,6 +123,7 @@ class TrackingMixin(object):
     # ══════════════════════════════════════════════════════════════
 
     _USER_CACHE_TTL = 300  # seconds
+    _USER_CACHE_MAX = 50000  # prune expired entries above this size
 
     def ensure_user_registered(
         self,
@@ -151,6 +152,10 @@ class TrackingMixin(object):
                 data["pm_accessible"] = is_pm
             self.db.upsert_user(user.id, data)
             self._seen_users[user.id] = now_ts
+            if len(self._seen_users) > self._USER_CACHE_MAX:        # keep RAM flat at scale
+                cut = now_ts - self._USER_CACHE_TTL
+                for uid in [u for u, ts in list(self._seen_users.items()) if ts < cut]:
+                    self._seen_users.pop(uid, None)
             logger.debug(f"[USER REGISTERED] id={user.id} source={source}")
         except Exception as e:
             logger.error(f"ensure_user_registered {user.id} ({source}): {e}")

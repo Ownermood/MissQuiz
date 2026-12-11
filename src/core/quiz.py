@@ -308,7 +308,8 @@ class QuizManager:
 
             selected = random.choice(available)
             self.recent_questions[chat_id].append(selected["question"])
-            self.last_question_time[chat_id][selected["question"]] = datetime.now()
+            # (last_question_time was written here for every chat × question and never
+            # read anywhere: RAM grew until the next reload. Kept only as an empty attr.)
             return selected
 
         except Exception as e:

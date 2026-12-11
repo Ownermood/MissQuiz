@@ -84,6 +84,17 @@ class ForceJoin:
     async def missing(self, bot, uid: int) -> list[tuple[int, str]]:
         return [(cid, url) for cid, url in self.chats if not await self._in_chat(bot, cid, uid)]
 
+    def _prune(self) -> None:
+        """Drop expired entries: _pending keeps whole Update objects, so users who
+        never join used to stay in RAM forever."""
+        now = time.time()
+        if len(self._pending) > 1000:
+            for uid in [u for u, v in list(self._pending.items()) if now - v[0] > PENDING_S]:
+                self._pending.pop(uid, None)
+        if len(self._joined_until) > 20000:
+            for uid in [u for u, t in list(self._joined_until.items()) if t < now]:
+                self._joined_until.pop(uid, None)
+
     def forget(self, uid: int) -> None:
         self._joined_until.pop(uid, None)
 
@@ -134,6 +145,7 @@ class ForceJoin:
         if update.message is None and update.callback_query is None:
             return
         uid = user.id
+        self._prune()
         cq = update.callback_query
         is_verify = cq is not None and cq.data == VERIFY_CB
         if not is_verify and self._joined_until.get(uid, 0) > time.time():

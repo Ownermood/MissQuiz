@@ -187,3 +187,46 @@ def test_wrong_single_answer_gives_no_xp():
     assert db.users_col.find_one({"user_id": 9})["xp"] == 0
     db.record_quiz_result(9, {"correct": 1, "wrong": 1, "skipped": 0, "total": 2, "score": 1, "category": "GK"})
     assert db.users_col.find_one({"user_id": 9})["xp"] == 25      # multi-question quiz keeps its +20
+
+
+def test_closed_topic_does_not_delete_group_on_broadcast():
+    from src.bot.dev_broadcast import _group_gone
+    assert not _group_gone("Bad Request: forum topic is closed")
+    assert _group_gone("Forbidden: bot was kicked from the supergroup chat")
+    assert _group_gone("Bad Request: chat not found")
+
+
+# ── memory stays flat ──────────────────────────────────────────────────────
+
+def test_random_question_does_not_grow_last_question_time():
+    from src.core.quiz import QuizManager
+    import collections
+    qm = QuizManager.__new__(QuizManager)
+    qm.questions = [{"id": i, "question": f"Q{i}", "options": ["a", "b"], "correct_answer": 0} for i in range(100)]
+    qm.recent_questions = collections.defaultdict(lambda: collections.deque(maxlen=50))
+    qm.last_question_time = collections.defaultdict(dict)
+    for _ in range(200):
+        qm.get_random_question(chat_id=-5)
+    assert not qm.last_question_time
+
+
+def test_force_join_prunes_old_pending_and_expired_cache():
+    import time as _t
+    from src.bot import force_join as fj
+    f = fj.ForceJoin(AsyncMock(return_value=False), chats=[(-1, "https://t.me/x")])
+    old = _t.time() - fj.PENDING_S - 10
+    f._pending = {i: (old, None, object()) for i in range(1500)}
+    f._pending[99999] = (_t.time(), None, None)
+    f._joined_until = {i: _t.time() - 1 for i in range(20001)}
+    f._prune()
+    assert list(f._pending) == [99999] and not f._joined_until
+
+
+def test_seen_users_cache_is_pruned():
+    from src.bot.handlers_main import TelegramQuizBot
+    b = TelegramQuizBot(MagicMock(), db_manager=MagicMock())
+    b._USER_CACHE_MAX = 10
+    b._seen_users = {i: 0.0 for i in range(20)}             # all long expired
+    b.ensure_user_registered(SimpleNamespace(id=777, username="u", first_name="A", last_name=None,
+                                             full_name="A"), source="t")
+    assert list(b._seen_users) == [777]

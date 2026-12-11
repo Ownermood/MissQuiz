@@ -21,6 +21,17 @@ from src.bot.premium import RAW_SEND
 
 logger = logging.getLogger(__name__)
 
+# Errors that mean the bot can never post in that group again → its record is removed.
+# "forum topic is closed" is NOT one: only the topic is closed, the group (and its
+# settings, admin status, auto-quiz schedule) must stay.
+GROUP_GONE_ERRORS = ("bot was kicked", "bot is not a member", "chat not found",
+                     "group chat was deactivated", "chat has been deleted")
+
+
+def _group_gone(error_msg: str) -> bool:
+    low = (error_msg or "").lower()
+    return any(k in low for k in GROUP_GONE_ERRORS)
+
 
 class BroadcastCommandsMixin:
     """Broadcast and delete-broadcast command handlers."""
@@ -359,10 +370,7 @@ class BroadcastCommandsMixin:
                             await asyncio.sleep(0.03)
                     except Exception as e:
                         error_msg = str(e)
-                        if any(keyword in error_msg.lower() for keyword in [
-                            "bot was kicked", "bot is not a member", "chat not found",
-                            "group chat was deactivated", "chat has been deleted", "forum topic is closed"
-                        ]):
+                        if _group_gone(error_msg):
                             logger.info(f"AUTO-CLEANUP: Removing group {group['chat_id']} - {error_msg}")
                             await asyncio.to_thread(self.db.remove_inactive_group, group['chat_id'])
                             if hasattr(self, 'quiz_manager'):
@@ -471,10 +479,7 @@ class BroadcastCommandsMixin:
                             await asyncio.sleep(0.03)
                     except Exception as e:
                         error_msg = str(e)
-                        if any(keyword in error_msg.lower() for keyword in [
-                            "bot was kicked", "bot is not a member", "chat not found",
-                            "group chat was deactivated", "chat has been deleted", "forum topic is closed"
-                        ]):
+                        if _group_gone(error_msg):
                             logger.info(f"AUTO-CLEANUP: Removing group {group['chat_id']} - {error_msg}")
                             await asyncio.to_thread(self.db.remove_inactive_group, group['chat_id'])
                             if hasattr(self, 'quiz_manager'):
@@ -556,10 +561,7 @@ class BroadcastCommandsMixin:
                             await asyncio.sleep(0.03)
                     except Exception as e:
                         error_msg = str(e)
-                        if any(keyword in error_msg.lower() for keyword in [
-                            "bot was kicked", "bot is not a member", "chat not found",
-                            "group chat was deactivated", "chat has been deleted", "forum topic is closed"
-                        ]):
+                        if _group_gone(error_msg):
                             logger.info(f"AUTO-CLEANUP: Removing group {group['chat_id']} - {error_msg}")
                             await asyncio.to_thread(self.db.remove_inactive_group, group['chat_id'])
                             if hasattr(self, 'quiz_manager'):
