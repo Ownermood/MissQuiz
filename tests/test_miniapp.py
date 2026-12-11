@@ -81,7 +81,10 @@ def test_quiz_has_no_answers(client):
 def test_check(client):
     d = post(client, "check", {"sid": "s1", "i": 0, "c": 1}).get_json()
     assert d == {"ok": True, "a": 1, "e": "E0"}
-    assert post(client, "check", {"sid": "s1", "i": 0, "c": True}).get_json()["ok"] is False
+    # bool, missing, out-of-range or junk picks get no answer back
+    for bad in (True, None, 99, -2, "1"):
+        assert post(client, "check", {"sid": "s1", "i": 0, "c": bad}).status_code == 400
+    assert post(client, "check", {"sid": "s1", "i": 0, "c": -1}).get_json()["ok"] is False  # time ran out
     assert post(client, "check", {"sid": "s1", "i": 9, "c": 0}).status_code == 404
     assert post(client, "check", {"sid": "s1", "i": True, "c": 0}).status_code == 404
 

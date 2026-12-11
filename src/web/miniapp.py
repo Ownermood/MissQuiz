@@ -120,8 +120,13 @@ def api_check():
     if not qs or not _is_int(i) or not 0 <= i < len(qs["questions"]):
         return _err("not_found", 404)
     q = qs["questions"][i]
+    c = body.get("c")
+    # c = the picked option, or -1 when time ran out (the page shows the
+    # answer then too). Anything else is refused instead of answered.
+    if not _is_int(c) or not -1 <= c < len(q.get("options") or []):
+        return _err("bad_request", 400)
     a = _answer(q)
-    return jsonify({"ok": _is_int(body.get("c")) and body.get("c") == a, "a": a, "e": str(q.get("explanation") or "")})
+    return jsonify({"ok": c == a, "a": a, "e": str(q.get("explanation") or "")})
 
 
 @bp.route("/app/api/submit", methods=["POST"])
