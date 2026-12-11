@@ -68,7 +68,7 @@ class PollMixin(object):
         db_mappings: dict = {}
         if self.db:
             try:
-                db_mappings = self.db.get_active_poll_mappings()
+                db_mappings = await asyncio.to_thread(self.db.get_active_poll_mappings)
                 stats["recovered_db"] = len(db_mappings)
                 logger.info(
                     f"[POLL RECOVERY] Mappings loaded from MongoDB: {stats['recovered_db']}"

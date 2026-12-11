@@ -125,3 +125,18 @@ def test_remember_is_bounded(monkeypatch):
     for i in range(10):
         qc._remember(d, i, i)
     assert list(d) == [7, 8, 9]
+
+
+# ── MongoDB writes never run on the event loop thread ──────────────────────
+
+async def test_auto_track_and_callback_tracking_run_off_the_event_loop():
+    import threading
+    from src.bot.handlers_main import TelegramQuizBot
+    b = TelegramQuizBot(MagicMock(), db_manager=MagicMock())
+    loop_thread = threading.get_ident()
+    seen = []
+    b.ensure_group_registered = lambda *a, **k: seen.append(threading.get_ident())
+    b.ensure_user_registered = lambda *a, **k: seen.append(threading.get_ident())
+    upd = _group_upd()
+    await b._auto_track(upd, SimpleNamespace(bot_data={}))
+    assert len(seen) == 2 and loop_thread not in seen

@@ -186,7 +186,8 @@ class AutoQuizScheduler:
         """Flag a group as inactive when the bot is blocked or removed."""
         if self.db:
             try:
-                self.db.groups_col.update_one(
+                await asyncio.to_thread(
+                    self.db.groups_col.update_one,
                     {"chat_id": chat_id},
                     {"$set": {"active_status": "inactive", "bot_blocked": True,
                               "bot_blocked_at": datetime.utcnow().isoformat()}}
@@ -252,7 +253,7 @@ class AutoQuizScheduler:
                 )
                 if self.db:
                     try:
-                        self.db.clear_group_thread(chat, tid)
+                        await asyncio.to_thread(self.db.clear_group_thread, chat, tid)
                     except Exception as ex:
                         logger.warning(f"[SCHEDULER] clear_group_thread failed for {chat}: {ex}")
 
@@ -279,7 +280,7 @@ class AutoQuizScheduler:
         is_admin = member.status in ("administrator", "creator")
         if self.db:
             try:
-                self.db.update_group_admin_status(chat_id, is_admin)
+                await asyncio.to_thread(self.db.update_group_admin_status, chat_id, is_admin)
             except Exception as e:
                 logger.warning(f"[SCHEDULER] could not store admin status for {chat_id}: {e}")
         return is_admin
@@ -350,8 +351,8 @@ class AutoQuizScheduler:
         if not self.db:
             return
         try:
-            groups = self.db.get_groups_needing_admin_reminder(
-                self.ADMIN_ALERT_GAP_H, self.ADMIN_ALERT_MAX)
+            groups = await asyncio.to_thread(self.db.get_groups_needing_admin_reminder,
+                                             self.ADMIN_ALERT_GAP_H, self.ADMIN_ALERT_MAX)
         except Exception as e:
             logger.error(f"[SCHEDULER] get_groups_needing_admin_reminder failed: {e}")
             return
@@ -374,7 +375,7 @@ class AutoQuizScheduler:
                     closed_threads=g.get("closed_threads"),
                     **kw
                 )
-                self.db.mark_admin_reminder(chat_id)
+                await asyncio.to_thread(self.db.mark_admin_reminder, chat_id)
                 sent += 1
             except RetryAfter as e:
                 logger.warning(f"[SCHEDULER] admin alerts: flood limit, stopping this round ({e})")
@@ -387,7 +388,7 @@ class AutoQuizScheduler:
                     # can't post (e.g. members can't send messages): count it so we don't retry forever
                     logger.warning(f"[SCHEDULER] admin alert to {chat_id} failed: {e}")
                     try:
-                        self.db.mark_admin_reminder(chat_id)
+                        await asyncio.to_thread(self.db.mark_admin_reminder, chat_id)
                     except Exception:
                         pass
             await asyncio.sleep(0.05)   # stay well under 30 msg/sec
@@ -578,7 +579,7 @@ class AutoQuizScheduler:
                         f"— marking inactive. Reason: {e}"
                     )
                     await self._mark_group_inactive(chat_id)
-                    self._clear_active_quiz(chat_id)
+                    await asyncio.to_thread(self._clear_active_quiz, chat_id)
                     # Do NOT advance schedule — group is now inactive
                 else:
                     logger.error(f"[SCHEDULER] ❌ Failed for {chat_id}: {e}")

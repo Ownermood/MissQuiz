@@ -77,7 +77,7 @@ class UserCommandsMixin(object):
 
         # Track groups via central pipeline
         if not is_pm:
-            self.ensure_group_registered(update, context, source="cmd-start")
+            await asyncio.to_thread(self.ensure_group_registered, update, context, "cmd-start")
 
         bot_inline = "Miss Quiz 🎓"
 
@@ -116,7 +116,7 @@ class UserCommandsMixin(object):
         # Register user in DB (is_pm is known here from chat.type check above)
         if self.db:
             try:
-                self.ensure_user_registered(user, is_pm=is_pm if is_pm else None, source="cmd-start")
+                await asyncio.to_thread(self.ensure_user_registered, user, is_pm if is_pm else None, "cmd-start")
             except Exception as e:
                 logger.error(f"upsert_user: {e}")
 

@@ -740,13 +740,16 @@ class TelegramQuizBot(
         """Inner callback dispatch — separated so handle_callback can wrap it."""
         # Callback queries bypass the group-1 MessageHandler; register both
         # group and user here via the central pipelines.
-        self.ensure_group_registered(update, context, source="callback-query")
         cb_user = update.effective_user
-        if cb_user:
-            cb_chat = update.effective_chat
-            cb_pm   = cb_chat.type == "private" if cb_chat else False
-            self.ensure_user_registered(cb_user, is_pm=cb_pm if cb_pm else None,
-                                        source="callback-query")
+        cb_chat = update.effective_chat
+        cb_pm   = cb_chat.type == "private" if cb_chat else False
+
+        def _track():                                   # MongoDB writes: worker thread
+            self.ensure_group_registered(update, context, source="callback-query")
+            if cb_user:
+                self.ensure_user_registered(cb_user, is_pm=cb_pm if cb_pm else None,
+                                            source="callback-query")
+        await asyncio.to_thread(_track)
         uid   = cb_user.id if cb_user else None
 
         if data == "play_quiz":

@@ -2,6 +2,7 @@
 TrackingMixin — group and user registration pipeline methods.
 """
 
+import asyncio
 import logging
 import time
 from datetime import datetime
@@ -172,7 +173,7 @@ class TrackingMixin(object):
 
         if new_status in ("member", "administrator", "restricted"):
             # Bot present (active or restricted) — register / refresh metadata
-            self.ensure_group_registered(update, context, source="my_chat_member")
+            await asyncio.to_thread(self.ensure_group_registered, update, context, "my_chat_member")
 
             # Track admin status changes
             if self.db:
@@ -187,7 +188,7 @@ class TrackingMixin(object):
                             "can_pin_messages":     getattr(cm, "can_pin_messages",     False),
                             "can_manage_chat":      getattr(cm, "can_manage_chat",      False),
                         }
-                    self.db.update_group_admin_status(chat.id, is_admin, perms)
+                    await asyncio.to_thread(self.db.update_group_admin_status, chat.id, is_admin, perms)
                 except Exception as e:
                     logger.error(f"update_group_admin_status {chat.id}: {e}")
 
@@ -206,7 +207,7 @@ class TrackingMixin(object):
                 try:
                     await context.bot.send_message(chat.id, note, parse_mode="HTML", reply_markup=kb)
                     if is_alert and self.db:
-                        self.db.mark_admin_reminder(chat.id)
+                        await asyncio.to_thread(self.db.mark_admin_reminder, chat.id)
                 except Exception as e:
                     logger.debug(f"admin-status note to {chat.id} failed: {e}")
 
@@ -228,7 +229,7 @@ class TrackingMixin(object):
             # Bot removed — purge from DB so counts stay accurate
             if self.db:
                 try:
-                    self.db.remove_inactive_group(chat.id)
+                    await asyncio.to_thread(self.db.remove_inactive_group, chat.id)
                     self._seen_groups.discard(chat.id)
                     logger.info(
                         f"[GROUP REMOVED] id={chat.id} title={chat.title!r} "
@@ -254,13 +255,14 @@ class TrackingMixin(object):
         if new_id:
             # Message from the OLD group chat — transfer record to new ID
             try:
-                self.db.remove_inactive_group(chat.id)
+                await asyncio.to_thread(self.db.remove_inactive_group, chat.id)
                 self._seen_groups.discard(chat.id)
             except Exception as e:
                 logger.error(f"migration remove old {chat.id}: {e}")
             # Register new supergroup ID using same title/username
             try:
-                self.db.register_group_interaction(
+                await asyncio.to_thread(
+                    self.db.register_group_interaction,
                     chat_id  = new_id,
                     title    = chat.title or "",
                     username = getattr(chat, "username", "") or ""
@@ -275,20 +277,25 @@ class TrackingMixin(object):
 
         elif old_id:
             # Message from the NEW supergroup — ensure it is registered
-            self.ensure_group_registered(update, context, source="migration-new-id")
+            await asyncio.to_thread(self.ensure_group_registered, update, context, "migration-new-id")
 
     async def _auto_track(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ):
         """Handler group 1 — fires alongside every group message.
-        Registers both the group and the sending user in a single pass."""
-        self.ensure_group_registered(update, context, source="passive-message")
+        Registers both the group and the sending user in a single pass.
+        Both write to MongoDB, so they run in a worker thread: this fires on every
+        group message and a slow database must never freeze the bot."""
         user = update.effective_user
-        if user:
-            chat = update.effective_chat
-            is_pm = chat.type == "private" if chat else False
-            self.ensure_user_registered(user, is_pm=is_pm if is_pm else None,
-                                        source="passive-message")
+        chat = update.effective_chat
+        is_pm = chat.type == "private" if chat else False
+
+        def _track():
+            self.ensure_group_registered(update, context, source="passive-message")
+            if user:
+                self.ensure_user_registered(user, is_pm=is_pm if is_pm else None,
+                                            source="passive-message")
+        await asyncio.to_thread(_track)
 
     async def recover_groups_from_history(self) -> None:
         """Startup recovery: find every group chat_id in activity history that is
@@ -296,9 +303,9 @@ class TrackingMixin(object):
         if not self.db or not self.application:
             return
         try:
-            known_ids   = self.db.get_known_group_ids_from_history()
-            registered  = self.db.get_registered_group_ids()
-            gone_ids    = set(self.db.get_setting(RECOVERY_GONE_KEY, []) or []) if hasattr(self.db, "get_setting") else set()
+            known_ids   = await asyncio.to_thread(self.db.get_known_group_ids_from_history)
+            registered  = await asyncio.to_thread(self.db.get_registered_group_ids)
+            gone_ids    = set(await asyncio.to_thread(self.db.get_setting, RECOVERY_GONE_KEY, []) or []) if hasattr(self.db, "get_setting") else set()
             missing_ids = known_ids - registered - gone_ids   # groups the bot already left: don't ask again
 
             if not missing_ids:
@@ -315,7 +322,8 @@ class TrackingMixin(object):
                 try:
                     chat = await self.application.bot.get_chat(chat_id)
                     if chat.type in ("group", "supergroup"):
-                        self.db.register_group_interaction(
+                        await asyncio.to_thread(
+                            self.db.register_group_interaction,
                             chat_id  = chat.id,
                             title    = chat.title or "",
                             username = getattr(chat, "username", "") or ""
@@ -343,7 +351,7 @@ class TrackingMixin(object):
                     failed += 1
 
             if hasattr(self.db, "set_setting"):
-                self.db.set_setting(RECOVERY_GONE_KEY, sorted(gone_ids & known_ids))   # old history purged → list shrinks
+                await asyncio.to_thread(self.db.set_setting, RECOVERY_GONE_KEY, sorted(gone_ids & known_ids))   # old history purged → list shrinks
             logger.info(
                 f"[STARTUP RECOVERY] Done — recovered={recovered} "
                 f"skipped={skipped} failed={failed}"

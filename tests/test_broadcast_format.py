@@ -13,6 +13,7 @@ def make_dev():
     db.get_active_groups.return_value = [{"chat_id": -1}]
     dev = DeveloperCommands(db, MagicMock())
     dev.check_access = AsyncMock(return_value=True)
+    dev.check_broadcast_access = AsyncMock(return_value=True)   # broadcast: owner/WIFU only
     return dev
 
 
