@@ -167,7 +167,9 @@ def run_polling_mode(config: Config):
             await bot.restore_poll_mappings_to_bot_data()
             scheduler.start()
             await bot.application.updater.start_polling(
-                drop_pending_updates=True,
+                # Keep messages sent while the bot was down (update/restart):
+                # they are answered after start instead of being lost.
+                drop_pending_updates=False,
                 allowed_updates=ALLOWED_UPDATES,       # + chat_member: force-join auto-verify
             )
             bot.run_startup_tasks()
@@ -205,7 +207,8 @@ if __name__ == "__main__":
             else:
                 logger.error("❌ WEBHOOK_URL not set!")
             app = get_app()
-            app.run(host=config.host, port=config.port, debug=False)
+            # waitress, not Flask's dev server (single-threaded-ish, not for production)
+            serve(app, host=config.host, port=config.port, threads=8)
         else:
             run_polling_mode(config)
 

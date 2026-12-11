@@ -723,6 +723,15 @@ class AdminCommandsMixin(object):
         os.makedirs("data", exist_ok=True)
         open("data/.restart_flag", "w").close()
         await asyncio.sleep(1)
+        # Stopping the updater confirms the updates already fetched (this
+        # /restart included), so pending updates kept on startup can't
+        # replay /restart in a loop.
+        updater = getattr(context.application, "updater", None)
+        if updater is not None and getattr(updater, "running", False):
+            try:
+                await asyncio.wait_for(updater.stop(), timeout=15)
+            except Exception as e:
+                logger.warning(f"/restart: updater stop failed: {e}")
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
     # ─── /importquiz ─────────────────────────────────────────
