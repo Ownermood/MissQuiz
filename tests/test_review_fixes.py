@@ -304,3 +304,139 @@ def test_edit_unknown_question_is_refused():
     qm = _qm_with_one_question()
     qm.db.get_question_by_id.return_value = None
     assert qm.edit_question_by_db_id(99, {"question": "x"}) is False
+
+
+# ── risks: restart, random question, uploads, big quiz, report page ────────
+
+async def test_restart_confirms_updates_before_exec(monkeypatch):
+    import os
+    from src.bot.handlers_main import TelegramQuizBot
+    b = TelegramQuizBot(MagicMock(), db_manager=MagicMock())
+    b._is_owner = lambda uid: True
+    b._reply = AsyncMock()
+    order = []
+    updater = SimpleNamespace(running=True, stop=AsyncMock(side_effect=lambda: order.append("stop")))
+    ctx = SimpleNamespace(application=SimpleNamespace(updater=updater))
+    monkeypatch.setattr(os, "execv", lambda *a: order.append("exec"))
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    monkeypatch.chdir(__import__("tempfile").mkdtemp())
+    await b.cmd_restart(SimpleNamespace(effective_user=SimpleNamespace(id=OWNER)), ctx)
+    assert order == ["stop", "exec"]
+
+
+def test_polling_keeps_pending_updates():
+    src = open("main.py").read()
+    assert "drop_pending_updates=False" in src and "drop_pending_updates=True,\n                allowed" not in src
+
+
+def _qm(n):
+    from src.core.quiz import QuizManager
+    import collections
+    qm = QuizManager.__new__(QuizManager)
+    qm.questions = [{"id": i, "question": f"Q{i}", "options": ["a", "b"], "correct_answer": 0} for i in range(n)]
+    qm.recent_questions = collections.defaultdict(lambda: collections.deque(maxlen=50))
+    qm.last_question_time = collections.defaultdict(dict)
+    return qm
+
+
+@pytest.mark.parametrize("n", [60, 1000])
+def test_random_question_never_repeats_recent(n):
+    qm = _qm(n)
+    for _ in range(400):
+        recent = set(qm.recent_questions[-5])
+        q = qm.get_random_question(chat_id=-5)
+        assert q["question"] not in recent
+
+
+def test_random_question_small_pool_still_works():
+    qm = _qm(3)                       # fewer questions than the recent window
+    got = {qm.get_random_question(chat_id=-5)["question"] for _ in range(30)}
+    assert got <= {"Q0", "Q1", "Q2"} and got
+
+
+async def test_one_user_cannot_read_many_files_at_once(monkeypatch):
+    import src.bot.my_quiz as mq
+    gate = asyncio.Event()
+
+    async def slow_heavy(fn, *a):
+        await gate.wait()
+        return [], "", ""
+    monkeypatch.setattr(mq, "run_heavy", slow_heavy)
+    monkeypatch.setattr(mq, "_MQ_READING", {})
+
+    class M(mq.MyQuizMixin):
+        db = None
+    m = M()
+    f = SimpleNamespace(download_as_bytearray=AsyncMock(return_value=bytearray(b"x")))
+    ctx = SimpleNamespace(bot=SimpleNamespace(get_file=AsyncMock(return_value=f)))
+    user = SimpleNamespace(id=9)
+
+    def doc_msg():
+        return SimpleNamespace(poll=None, photo=None, text=None, caption=None,
+                               document=SimpleNamespace(file_id="F", file_name="a.pdf", file_size=10))
+    first = [asyncio.create_task(m._mq_read_msg(ctx, user, doc_msg())) for _ in range(2)]
+    await asyncio.sleep(0)
+    _, _, note, _ = await m._mq_read_msg(ctx, user, doc_msg())
+    assert "still being read" in note
+    gate.set()
+    await asyncio.gather(*first)
+    assert mq._MQ_READING == {}                       # counter released after reading
+
+
+def _sets_db():
+    import mongomock
+    from src.core.database import DatabaseManager
+    db = DatabaseManager.__new__(DatabaseManager)
+    db.quiz_sets_col = mongomock.MongoClient().db.quiz_sets
+    db.quiz_sets_col.create_index("id", unique=True)
+    return db
+
+
+def test_quiz_set_id_collision_retries(monkeypatch):
+    import secrets
+    db = _sets_db()
+    ids = iter(["aaaa0000", "aaaa0000", "bbbb1111"])
+    monkeypatch.setattr(secrets, "token_hex", lambda n: next(ids))
+    q = [{"question": "Q", "options": ["a", "b"], "correct_answer": 0}]
+    assert db.create_quiz_set(1, "one", q) == "aaaa0000"
+    assert db.create_quiz_set(2, "two", q) == "bbbb1111"
+    assert db.get_quiz_set("aaaa0000")["owner"] == 1
+
+
+def test_too_big_quiz_set_is_refused(monkeypatch):
+    import src.core.database as dbm
+    db = _sets_db()
+    monkeypatch.setattr(dbm, "QUIZ_SET_MAX_BYTES", 2000)
+    big = [{"question": "x" * 300, "options": ["a", "b"], "correct_answer": 0}] * 20
+    with pytest.raises(ValueError):
+        db.create_quiz_set(1, "big", big)
+    sid = db.create_quiz_set(1, "small", big[:1])
+    assert db.update_quiz_set(sid, 1, {"questions": big}) is False
+    assert db.get_quiz_set(sid)["count"] == 1
+
+
+async def test_failed_save_keeps_the_draft():
+    import src.bot.my_quiz as mq
+
+    class M(mq.MyQuizMixin):
+        pass
+    m = M()
+    m.db = MagicMock()
+    m.db.create_quiz_set.side_effect = ValueError("quiz set is too big to save")
+    m._mq_show = AsyncMock()
+    d = {"qs": [{"question": "Q", "options": ["a", "b"], "correct_answer": 0}] * 3, "stage": "name"}
+    ctx = SimpleNamespace(user_data={"mq_draft": d}, bot=SimpleNamespace(username="b"))
+    await m._mq_save(ctx, SimpleNamespace(id=1), d, "Title")
+    assert ctx.user_data["mq_draft"] is d and d["stage"] == "collect"
+    assert "save this quiz" in m._mq_show.call_args.args[2]
+    m.db.update_quiz_set.assert_not_called()
+
+
+async def test_report_page_script_cannot_be_broken():
+    from src.utils.quiz_report import render_quiz_html
+    evil = "</script><img src=x onerror=alert(1)>"
+    quiz = {"name": "T", "questions": [{"question": evil, "options": [evil, "b"], "correct_option_id": 0,
+                                         "explanation": evil, "reply_text": ""}]}
+    data, _ = await render_quiz_html(quiz)
+    page = data.decode()
+    assert "</script><img" not in page
