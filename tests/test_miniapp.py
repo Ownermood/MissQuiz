@@ -36,6 +36,7 @@ QSET = {"id": "s1", "title": "T", "secs": 15, "negative_rate": 0.25, "questions"
 
 @pytest.fixture
 def client(monkeypatch):
+    monkeypatch.setenv("MINI_APP_ENABLED", "1")
     db = MagicMock()
     db.get_quiz_set.side_effect = lambda sid: dict(QSET) if sid == "s1" else None
     monkeypatch.setattr(webapp, "db_manager", db)
@@ -111,6 +112,7 @@ def _app_buttons(kb):
 
 def test_card_button_only_private_and_configured(monkeypatch):
     from src.bot.my_quiz import MyQuizMixin
+    monkeypatch.setenv("MINI_APP_ENABLED", "1")
     qs = {"id": "ab12", "title": "T", "count": 3, "secs": 20}
     monkeypatch.delenv("MINI_APP_URL", raising=False)
     assert not _app_buttons(MyQuizMixin._mq_card_view(qs, bot_username="b", private=True)[1])
@@ -127,3 +129,19 @@ def test_is_private():
     assert _is_private(SimpleNamespace(effective_chat=SimpleNamespace(type="private")))
     assert not _is_private(SimpleNamespace(effective_chat=SimpleNamespace(type="group")))
     assert not _is_private(SimpleNamespace(effective_chat=None))
+
+
+def test_mini_app_off_by_default(monkeypatch):
+    """Owner switched the Mini App off: no page, no API, no button, even with a URL set."""
+    from src.bot.my_quiz import MyQuizMixin
+    monkeypatch.delenv("MINI_APP_ENABLED", raising=False)
+    monkeypatch.setattr(webapp, "db_manager", MagicMock())
+    c = webapp.app.test_client()
+    assert c.get("/app?sid=s1").status_code == 404
+    for path in ("quiz", "check", "submit"):
+        assert c.post("/app/api/" + path, json={"sid": "s1"},
+                      headers={"X-Init-Data": make_init()}).status_code == 404
+    monkeypatch.setenv("MINI_APP_URL", "https://quiz.example.com/")
+    qs = {"id": "ab12", "title": "T", "count": 3, "secs": 20}
+    assert not _app_buttons(MyQuizMixin._mq_card_view(qs, bot_username="b", private=True)[1])
+    assert c.get("/health").status_code != 404           # rest of the site still up

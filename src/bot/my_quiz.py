@@ -586,9 +586,11 @@ class MyQuizMixin:
         else:
             rows.append([_btn("▶️ Play Solo (Quiz)", f"mq_prac:{sid}", "success")])
 
-        # Mini App player (web_app buttons only work in private chats; off unless MINI_APP_URL is set)
+        # Mini App player (web_app buttons only work in private chats). Off unless
+        # MINI_APP_ENABLED=1 and MINI_APP_URL is set.
+        from src.web.miniapp import enabled as _mini_app_on
         app_base = os.environ.get("MINI_APP_URL", "").strip().rstrip("/")
-        if private and app_base.startswith("https://"):
+        if private and _mini_app_on() and app_base.startswith("https://"):
             rows.append([InlineKeyboardButton(
                 "📱 Open in App", web_app=WebAppInfo(url=f"{app_base}/app?sid={urllib.parse.quote(sid)}"))])
 

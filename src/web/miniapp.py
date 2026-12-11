@@ -20,6 +20,18 @@ from flask import Blueprint, jsonify, render_template, request
 
 bp = Blueprint("miniapp", __name__)
 
+
+def enabled() -> bool:
+    """Mini App is OFF unless MINI_APP_ENABLED=1 (owner switched it off, Dec 2026).
+    Off = every /app route answers 404 and the quiz card shows no Open in App button."""
+    return os.environ.get("MINI_APP_ENABLED", "").strip() == "1"
+
+
+@bp.before_request
+def _only_when_enabled():
+    if not enabled():
+        return jsonify({"error": "not_found"}), 404
+
 INIT_MAX_AGE = 86400
 SUBMIT_GAP = 20          # seconds between counted submits per user+quiz
 _last_submit = {}
