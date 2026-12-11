@@ -138,8 +138,8 @@ Pakke bugs aur sirf "possible risks" alag-alag likho.
 - [x] Partial bulk insert pe galat ID mapping fix
 - [x] Polling mode interval 30 se 60 min, README update
 - [x] Auto quiz: send-then-delete, 429/network retry
-- [ ] Dashboard `/api/metrics` route exist nahi karta (`admin.js` call karta hai) → bana ya call hatao
-- [ ] Admin panel broadcast button: API sirf preview deti hai (`status: not_sent`), JS `result.queued` dhoondhta hai → hamesha "Failed" dikhata hai
+- [x] Dashboard `/api/metrics` route bana (auth wala)
+- [x] Web panel broadcast: `not_sent` pe saaf note (bhejna Telegram Admin Panel se)
 
 **Phase 1: Multi-subject + channels**
 - [ ] Question schema: `exam`, `subject`, `topic`, `difficulty`, `explanation`, `lang`, `source`, `verified` (purane fields chalte rahein)
@@ -202,7 +202,7 @@ Pakke bugs aur sirf "possible risks" alag-alag likho.
 
 - Broadcast ab HTML mode mein hai (`text_html`/`caption_html`): Telegram ki native formatting chalti hai, haath se likha Markdown (`*bold*`) nahi.
 - Broadcast apne aap 47h baad har chat se delete (`scheduler._expire_broadcasts`, har 10 min; `BROADCAST_DELETE_AFTER_H`, 0 = band). 48h ke baad Telegram delete nahi karne deta, isliye 47. Jo pehle se 48h+ purane hain unhe sirf mark karta hai (Telegram call nahi). Confirm preview plain text mein dikhta hai, bhejte waqt HTML.
-- `/api/metrics` missing aur panel broadcast button ka mismatch (Phase 0 ke bache items).
+- Broadcast/Undo sirf owner + WIFU (`check_broadcast_access`), ek waqt mein ek (`_bc_busy`). Polling `drop_pending_updates=False`; /restart pehle updater.stop() se updates confirm karta hai. Backup: `deploy/backup.sh` (cron khud lagana hai).
 - `datetime.utcnow()` deprecated hai (DB mein naive ISO strings save hote hain). Badalne se stored format badlega, isliye soch ke migrate karna.
 - `send_poll` timeout pe Telegram ne poll shayad bhej diya ho; 2 min retry se ek extra poll reh sakta hai jo track nahi hota. Rare, accept kiya.
 - Rate limit: `AIORateLimiter` (poore bot pe, 429 pe khud retry). Poll answers ki DB writes worker thread mein, `concurrent_updates(16)`; scheduler ki DB calls bhi thread mein. Load test: ~30 → ~240 answers/sec.
