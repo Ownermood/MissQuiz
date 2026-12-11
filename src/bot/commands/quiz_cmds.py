@@ -17,6 +17,18 @@ from src.bot.ui import UI, fit_poll, get_thread_id, get_tracking_id
 
 logger = logging.getLogger(__name__)
 
+QUIZ_COOLDOWN_GROUP = 10     # seconds between two /quiz in the same group / topic (spam guard)
+QUIZ_COOLDOWN_DM    = 3
+_MAX_TRACKED        = 20000  # cap for the two small in-memory maps below
+
+
+def _remember(d: dict, key, value) -> None:
+    """Insert into a dict used as a bounded cache (oldest entries dropped)."""
+    d.pop(key, None)
+    d[key] = value
+    while len(d) > _MAX_TRACKED:
+        d.pop(next(iter(d)))
+
 
 class QuizCommandsMixin(object):
 
@@ -34,6 +46,15 @@ class QuizCommandsMixin(object):
                 pass
         track_id  = get_tracking_id(chat.id, thread_id)
         category  = " ".join(context.args).strip() if context.args else ""
+
+        # Spam guard: one /quiz per group (or DM) every few seconds; extra ones are ignored
+        if not hasattr(self, "_quiz_last_at"):
+            self._quiz_last_at = {}
+        gap = QUIZ_COOLDOWN_DM if chat.type == "private" else QUIZ_COOLDOWN_GROUP
+        now_m = time.monotonic()
+        if now_m - self._quiz_last_at.get(track_id, -1e9) < gap:
+            return
+        _remember(self._quiz_last_at, track_id, now_m)
 
         question = self.quiz_manager.get_random_question(
             chat_id=track_id, category=category)
@@ -67,22 +88,18 @@ class QuizCommandsMixin(object):
         cat_emoji = UI.cat_emoji(cat)
         q_id      = question.get("id")
 
-        # ── Delete previous quiz in this chat before sending ─────
-        if self.db:
+        # ── Delete the previous /quiz poll in this chat before sending ─────
+        # Only the last /quiz poll, never the hourly auto quiz: both used to share
+        # auto_quiz_state, so any member could delete the group's auto quiz.
+        if not hasattr(self, "_manual_quiz_msg"):
+            self._manual_quiz_msg = {}
+        prev_mid = self._manual_quiz_msg.pop(track_id, None)
+        if prev_mid:
             try:
-                prev = await asyncio.to_thread(self.db.get_active_quiz_state, track_id)
-                if prev and prev.get("message_id"):
-                    try:
-                        await context.bot.delete_message(
-                            chat_id=chat.id, message_id=prev["message_id"])
-                        logger.info(
-                            f"cmd_quiz: deleted previous quiz "
-                            f"msg_id={prev['message_id']} in {chat.id}"
-                        )
-                    except Exception as de:
-                        logger.warning(f"cmd_quiz: could not delete previous quiz: {de}")
-            except Exception as e:
-                logger.warning(f"cmd_quiz: prev-quiz lookup failed: {e}")
+                await context.bot.delete_message(chat_id=chat.id, message_id=prev_mid)
+                logger.info(f"cmd_quiz: deleted previous quiz msg_id={prev_mid} in {chat.id}")
+            except Exception as de:
+                logger.warning(f"cmd_quiz: could not delete previous quiz: {de}")
 
         card, poll_q, poll_opts = fit_poll(f"{cat_emoji} ", question.get("question"), options,
                                            f"{cat_emoji} Question")
@@ -150,22 +167,12 @@ class QuizCommandsMixin(object):
                     self.db.save_poll_mapping, str(poll_id), q_id, poll_entry)
             self._poll_stats["stored"] += 1
 
-            # Track active quiz so next /quiz call can clean it up (works in DMs and groups)
-            if self.db:
-                try:
-                    await asyncio.to_thread(
-                        self.db.save_active_quiz,
-                        chat_id=track_id,
-                        message_id=poll_msg.message_id,
-                        quiz_id=q_id,
-                        poll_id=str(poll_id),
-                    )
-                except Exception as e:
-                    logger.warning(f"cmd_quiz: save_active_quiz failed: {e}")
+            # Remember this poll so the next /quiz here can clean it up (DMs and groups)
+            _remember(self._manual_quiz_msg, track_id, poll_msg.message_id)
 
             if chat.type in ("group", "supergroup"):
                 try:
-                    self.ensure_group_registered(update, context, source="cmd-quiz")
+                    await asyncio.to_thread(self.ensure_group_registered, update, context, "cmd-quiz")
                 except Exception as eg:
                     logger.error(f"register_group: {eg}")
 
@@ -175,7 +182,7 @@ class QuizCommandsMixin(object):
             text = (
                 "⚠️ <b>Topic Restricted</b>\n\nThis topic is closed."
                 if any(w in err for w in ("topic", "thread", "closed"))
-                else f"⚠️ Could not send quiz:\n<code>{e}</code>"
+                else f"⚠️ Could not send quiz:\n<code>{html.escape(str(e))}</code>"
             )
             await self._reply(update, text)
 

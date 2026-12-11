@@ -156,8 +156,8 @@ class AutoQuizScheduler:
     async def _delete_previous_quiz(self, chat_id: int):
         """Delete the previously sent quiz poll for a group. Non-fatal.
 
-        Checks in-memory cache first; falls back to DB so quizzes sent
-        via /quiz command (which updates only DB) are also cleaned up.
+        Checks in-memory cache first; falls back to DB (survives a restart).
+        /quiz polls are tracked separately and never touch this state.
         """
         state = self._active_quiz.get(chat_id)
         if not state and self.db:

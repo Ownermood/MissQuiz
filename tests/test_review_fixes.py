@@ -66,3 +66,62 @@ async def test_busy_flag_resets_after_error(owner_only):
     with pytest.raises(RuntimeError):
         await b.broadcast_confirm(_upd(OWNER), None)
     assert b._bc_busy is False
+
+
+# ── /quiz: never deletes the auto quiz, spam guard ─────────────────────────
+
+def _quiz_bot():
+    from src.bot.handlers_main import TelegramQuizBot
+    qm = MagicMock()
+    qm.get_random_question.return_value = {"id": 7, "question": "Q?", "options": ["a", "b"],
+                                           "correct_answer": 1, "category": "GK"}
+    b = TelegramQuizBot(qm, db_manager=MagicMock())
+    b.db.get_group_open_thread.return_value = None
+    b._reply = AsyncMock()
+    return b
+
+
+def _quiz_ctx(mid):
+    bot = MagicMock()
+    bot.send_poll = AsyncMock(return_value=SimpleNamespace(poll=SimpleNamespace(id="P"), message_id=mid))
+    bot.delete_message = AsyncMock()
+    return SimpleNamespace(args=[], bot=bot, bot_data={})
+
+
+def _group_upd():
+    chat = SimpleNamespace(id=-100, type="supergroup", title="G", username="")
+    msg = SimpleNamespace(message_thread_id=None, is_topic_message=False)
+    return SimpleNamespace(effective_chat=chat, effective_user=SimpleNamespace(id=5),
+                           effective_message=msg, message=msg, callback_query=None, poll_answer=None)
+
+
+async def test_quiz_does_not_touch_auto_quiz_state_and_has_cooldown(monkeypatch):
+    import src.bot.commands.quiz_cmds as qc
+    b = _quiz_bot()
+    t = [1000.0]
+    monkeypatch.setattr(qc.time, "monotonic", lambda: t[0])
+    c1 = _quiz_ctx(50)
+    await b.cmd_quiz(_group_upd(), c1)
+    assert c1.bot.send_poll.await_count == 1
+    b.db.get_active_quiz_state.assert_not_called()      # the hourly auto quiz is left alone
+    b.db.save_active_quiz.assert_not_called()
+    c1.bot.delete_message.assert_not_awaited()
+
+    c2 = _quiz_ctx(51)
+    t[0] += 3                                           # spam inside the cooldown → ignored
+    await b.cmd_quiz(_group_upd(), c2)
+    c2.bot.send_poll.assert_not_awaited()
+
+    t[0] += qc.QUIZ_COOLDOWN_GROUP
+    await b.cmd_quiz(_group_upd(), c2)                  # later: sends, removes only the last /quiz poll
+    c2.bot.send_poll.assert_awaited_once()
+    c2.bot.delete_message.assert_awaited_once_with(chat_id=-100, message_id=50)
+
+
+def test_remember_is_bounded(monkeypatch):
+    import src.bot.commands.quiz_cmds as qc
+    monkeypatch.setattr(qc, "_MAX_TRACKED", 3)
+    d = {}
+    for i in range(10):
+        qc._remember(d, i, i)
+    assert list(d) == [7, 8, 9]
