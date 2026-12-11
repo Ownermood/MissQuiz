@@ -284,9 +284,29 @@ def extract(filename: str, data: bytes, _depth: int = 0) -> Tuple[List[Dict], st
         return [], "", f"Couldn't read this .{ext} file ({type(e).__name__}). It may be damaged or protected."
 
 
+MAX_UNZIPPED = 100 * 1024 * 1024    # zip-based files (docx, xlsx, odt, epub, zip…): total unpacked size
+ZIP_TOO_BIG = "This file unpacks to more than 100 MB, so it wasn't read. Split it into smaller files and send again."
+
+
+def _zip_too_big(data: bytes) -> bool:
+    """Zip bomb guard. zipfile never returns more than a member's declared size,
+    so checking the declared sizes up front bounds the memory every reader below
+    (zipfile, python-docx, openpyxl) can use."""
+    if data[:4] != b"PK\x03\x04":
+        return False
+    try:
+        infos = zipfile.ZipFile(io.BytesIO(data)).infolist()
+    except Exception:
+        return False                                    # not a real zip: the readers below report it
+    return sum(i.file_size for i in infos) > MAX_UNZIPPED
+
+
 def _extract(filename: str, data: bytes, _depth: int = 0) -> Tuple[List[Dict], str, str]:
     name = (filename or "").lower()
     ext = name.rsplit(".", 1)[-1] if "." in name else ""
+
+    if _zip_too_big(data):
+        return [], "", ZIP_TOO_BIG
 
     if ext in IMAGE_EXT:
         text = _ocr_image_bytes(data)

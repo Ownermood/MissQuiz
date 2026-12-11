@@ -230,3 +230,24 @@ def test_utf16_without_bom_and_hindi():
     data = ("प्रश्न 1. भारत की राजधानी?\n(क) मुंबई\n(ख) दिल्ली\nउत्तर: ख\n").encode("utf-16le")
     items, text, note = _ex("hindi.txt", data)
     assert _answers(items, text) == [1]
+
+
+def test_zip_bomb_is_refused_without_unpacking():
+    """A tiny .odt/.docx/.zip whose members unpack to >100 MB is refused up front."""
+    import io as _bio, zipfile as _bz
+    from src.bot import file_extract as fe
+    for name in ("bomb.odt", "bomb.docx", "bomb.xlsx", "bomb.epub", "bomb.zip"):
+        buf = _bio.BytesIO()
+        with _bz.ZipFile(buf, "w", _bz.ZIP_DEFLATED) as z:
+            z.writestr("content.xml", b" " * (fe.MAX_UNZIPPED + 1))
+        items, text, note = fe.extract(name, buf.getvalue())
+        assert items == [] and text == "" and note == fe.ZIP_TOO_BIG, name
+
+
+def test_zip_guard_lets_normal_files_through():
+    from src.bot import file_extract as fe
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("q.txt", "1. Capital of India?\nA) Mumbai\nB) Delhi\nAnswer: B\n")
+    assert not fe._zip_too_big(buf.getvalue())
+    assert not fe._zip_too_big(b"plain text")
