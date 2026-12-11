@@ -336,7 +336,7 @@ class AdminCommandsMixin(object):
                     try:
                         await query.message.edit_text(
                             await self._panel_text(), parse_mode=ParseMode.HTML,
-                            reply_markup=self._panel_kb(self._is_owner(actor.id)))
+                            reply_markup=self._panel_kb(self._is_owner(actor.id), self._can_manage_admins(actor.id)))
                         return
                     except Exception as e:
                         logger.debug(f"[DELQUIZ] back to panel failed: {e}")
@@ -507,7 +507,7 @@ class AdminCommandsMixin(object):
 
     async def cmd_broadcast(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
-        if not self._is_owner(user.id):
+        if not self._can_manage_admins(user.id):          # owner + WIFU
             await self._unauthorized(update)
             return
 
@@ -630,7 +630,7 @@ class AdminCommandsMixin(object):
 
     async def cmd_delbroadcast(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
-        if not self._is_owner(user.id):
+        if not self._can_manage_admins(user.id):          # owner + WIFU
             await self._unauthorized(update)
             return
 

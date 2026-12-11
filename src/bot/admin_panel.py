@@ -16,6 +16,7 @@ import asyncio
 from src.utils.heavy import run_heavy
 import logging
 import re
+from typing import Optional
 
 from telegram import InlineKeyboardMarkup, Update
 from telegram.ext import ApplicationHandlerStop, ContextTypes
@@ -134,7 +135,8 @@ class AdminPanelMixin:
 
     # ── screens ──────────────────────────────────────────────────────────
 
-    def _panel_kb(self, is_owner: bool) -> InlineKeyboardMarkup:
+    def _panel_kb(self, is_owner: bool, top: Optional[bool] = None) -> InlineKeyboardMarkup:
+        top = is_owner if top is None else top          # broadcast: owner + WIFU only
         admin_row = [btn("Admins List", "users", None, callback_data="ap:team")]
         if is_owner:
             admin_row.append(btn("Restart Bot", "warn", GREEN, callback_data="ap:restart"))
@@ -155,9 +157,9 @@ class AdminPanelMixin:
             [btn("Clean & Sanitize DB", "check", None, callback_data="ap:cleanup"),
              btn("Reload Cache", "bolt", None, callback_data="ap:reload")],
 
-            # 5. Broadcast Tools (Clean Dark Glass)
-            [btn("Broadcast", "signal", None, callback_data="ap:bc"),
-             btn("Undo Broadcast", "back", None, callback_data="ap:dbc")],
+            # 5. Broadcast Tools (Clean Dark Glass) — owner + WIFU only
+            *([[btn("Broadcast", "signal", None, callback_data="ap:bc"),
+                btn("Undo Broadcast", "back", None, callback_data="ap:dbc")]] if top else []),
 
             # 6. Media & Emoji Testing (Clean Dark Glass)
             [btn("Start Photo", "folder", None, callback_data="ap:photo"),
@@ -223,7 +225,7 @@ class AdminPanelMixin:
             await self._reply(update, f"{e('key')} <b>Open the admin panel in my DM: /admin</b>")
             return
         await self._reply(update, await self._panel_text(),
-                          reply_markup=self._panel_kb(self._is_owner(user.id)))
+                          reply_markup=self._panel_kb(self._is_owner(user.id), self._can_manage_admins(user.id)))
 
     async def cmd_cancel(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if context.user_data is not None:
@@ -247,6 +249,7 @@ class AdminPanelMixin:
             return
         data = q.data or ""
         owner = self._is_owner(user.id)
+        top = self._can_manage_admins(user.id)            # owner + WIFU: broadcast reaches everyone
         ud = context.user_data if (context and context.user_data is not None) else {}
         dev = getattr(self, "_dev", None)
 
@@ -257,11 +260,11 @@ class AdminPanelMixin:
 
         if data == "ap:open":            # red button on /start (message may be a photo)
             await q.answer()
-            await self._edit(q.message, await self._panel_text(), self._panel_kb(owner))
+            await self._edit(q.message, await self._panel_text(), self._panel_kb(owner, top))
         elif data == "ap:home":
             ud.pop("ap_await", None)
             await q.answer()
-            await self._edit(q.message, await self._panel_text(), self._panel_kb(owner))
+            await self._edit(q.message, await self._panel_text(), self._panel_kb(owner, top))
         elif data.startswith("ap:g:") and data[5:] in GUIDES:
             await q.answer()
             await self._edit(q.message, GUIDES[data[5:]], self._back_kb())
@@ -304,6 +307,8 @@ class AdminPanelMixin:
         elif data in ("ap:addq", "ap:addquiz", "ap:import"):     # old buttons land here too
             await ask("addq", ADDQ_HELP.format(line=UI.THIN),
                       [[btn("Done", "check", GREEN, callback_data="ap:home")]])
+        elif data in ("ap:bc", "ap:bc_yes", "ap:dbc", "ap:dbc_yes") and not top:
+            await q.answer("⛔ Only the bot owner can broadcast.", show_alert=True)
         elif data == "ap:bc":
             await ask("broadcast",
                       f"{e('signal')} <b>BROADCAST</b>\n{UI.THIN}\n"
@@ -324,7 +329,7 @@ class AdminPanelMixin:
             ud.pop("ap_await", None)
             await q.answer("Removed")
             await self._set_start_photo(None)
-            await self._edit(q.message, await self._panel_text(), self._panel_kb(owner))
+            await self._edit(q.message, await self._panel_text(), self._panel_kb(owner, top))
         elif data == "ap:team":
             await q.answer()
             ud.pop("ap_await", None)
@@ -449,7 +454,7 @@ class AdminPanelMixin:
         elif key == "broadcast":
             ud.pop("ap_await", None)
             dev = getattr(self, "_dev", None)
-            if dev:
+            if dev and self._can_manage_admins(user.id):
                 if msg.text:
                     context.args = msg.text.split()
                     await dev.broadcast(update, context)

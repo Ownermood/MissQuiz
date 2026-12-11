@@ -25,11 +25,19 @@ logger = logging.getLogger(__name__)
 class BroadcastCommandsMixin:
     """Broadcast and delete-broadcast command handlers."""
 
+    _bc_busy = False          # one broadcast at a time (a double tap used to send everything twice)
+
+    async def check_broadcast_access(self, update: Update) -> bool:
+        """Broadcast reaches every user and group: owner + WIFU only, not every admin."""
+        from src.core import config
+        user = update.effective_user
+        return bool(user and user.id in config.AUTHORIZED_USERS)
+
     async def broadcast(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Enhanced broadcast supporting media, buttons, placeholders, and auto-cleanup."""
         start_time = time.time()
         try:
-            if not await self.check_access(update):
+            if not await self.check_broadcast_access(update):
                 await self.send_unauthorized_message(update)
                 return
 
@@ -230,10 +238,25 @@ class BroadcastCommandsMixin:
                 await self.auto_clean_message(update.message, reply)
 
     async def broadcast_confirm(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Guard: a second confirm while one broadcast is still going out is refused."""
+        if not await self.check_broadcast_access(update):
+            await self.send_unauthorized_message(update)
+            return
+        if self._bc_busy:
+            if update.message:
+                await update.message.reply_text("⏳ A broadcast is already being sent. Please wait for it to finish.")
+            return
+        self._bc_busy = True
+        try:
+            await self._broadcast_confirm_run(update, context)
+        finally:
+            self._bc_busy = False
+
+    async def _broadcast_confirm_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Confirm and send broadcast with media, buttons, placeholders, and auto-cleanup."""
         start_time = time.time()
         try:
-            if not await self.check_access(update):
+            if not await self.check_broadcast_access(update):
                 await self.send_unauthorized_message(update)
                 return
 
@@ -641,7 +664,7 @@ class BroadcastCommandsMixin:
         """Delete latest broadcast from all groups/users — works from anywhere."""
         start_time = time.time()
         try:
-            if not await self.check_access(update):
+            if not await self.check_broadcast_access(update):
                 await self.send_unauthorized_message(update)
                 return
 
@@ -724,7 +747,7 @@ class BroadcastCommandsMixin:
         """Confirm and execute broadcast deletion."""
         start_time = time.time()
         try:
-            if not await self.check_access(update):
+            if not await self.check_broadcast_access(update):
                 await self.send_unauthorized_message(update)
                 return
 

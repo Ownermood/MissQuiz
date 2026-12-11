@@ -262,7 +262,7 @@ async def test_forward_finder_steps_aside_while_adding(bot):
     await bot.handle_forwarded_poll(upd, SimpleNamespace(bot_data={}, user_data={"ap_await": "addq"}))
     bot._reply.assert_not_awaited()
 
-async def test_broadcast_text_then_confirm_buttons(bot):
+async def test_broadcast_text_then_confirm_buttons(bot, owner_only):
     from telegram.ext import ApplicationHandlerStop
     bot._dev = MagicMock(); bot._dev.broadcast = AsyncMock(); bot._dev.broadcast_confirm = AsyncMock()
     ctx = _ctx(); ctx.user_data["ap_await"] = "broadcast"
@@ -275,7 +275,7 @@ async def test_broadcast_text_then_confirm_buttons(bot):
     bot._dev.broadcast_confirm.assert_awaited_once()
 
 
-async def test_broadcast_media_is_sent_as_replied_message(bot):
+async def test_broadcast_media_is_sent_as_replied_message(bot, owner_only):
     from telegram.ext import ApplicationHandlerStop
     bot._dev = MagicMock(); bot._dev.broadcast = AsyncMock()
     ctx = _ctx(); ctx.user_data["ap_await"] = "broadcast"
@@ -625,3 +625,15 @@ async def test_broadcast_raw_send_goes_out_exactly_as_written(monkeypatch):
 async def test_normal_message_still_styled_after_raw_change(monkeypatch):
     out = await _capture_post(monkeypatch, True, text="Hi 🌹", parse_mode="HTML")
     assert out["text"].startswith("<b>") and "tg-emoji" in out["text"]
+
+
+async def test_plain_admin_cannot_broadcast_from_panel(bot, owner_only):
+    """Broadcast reaches every chat: only owner/WIFU, not every added admin."""
+    bot.db.get_all_developers.return_value = [{"user_id": DEV}]
+    bot._dev = MagicMock(); bot._dev.broadcast_confirm = AsyncMock(); bot._dev.delbroadcast_confirm = AsyncMock()
+    for data in ("ap:bc", "ap:bc_yes", "ap:dbc", "ap:dbc_yes"):
+        await bot.handle_admin_panel_callback(_cb(DEV, data), _ctx())
+    bot._dev.broadcast_confirm.assert_not_awaited()
+    bot._dev.delbroadcast_confirm.assert_not_awaited()
+    assert "ap:bc" not in buttons(bot._panel_kb(False, False))
+    assert "ap:bc" in buttons(bot._panel_kb(True))
