@@ -24,7 +24,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from telegram.error import RetryAfter, NetworkError, BadRequest
+from telegram.error import RetryAfter, NetworkError, BadRequest, ChatMigrated
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +206,16 @@ class AutoQuizScheduler:
         except Exception:
             pass
 
+    async def _move_migrated_group(self, old_id: int, new_id: int):
+        """Telegram says this group now has a new (supergroup) id: drop the old one."""
+        try:
+            await asyncio.to_thread(self.db.move_migrated_group, old_id, new_id)
+            await asyncio.to_thread(self._clear_active_quiz, old_id)
+            self.bot._seen_groups.discard(old_id)
+            logger.info(f"[GROUP MIGRATION] old={old_id} → new={new_id}")
+        except Exception as e:
+            logger.error(f"[GROUP MIGRATION] old={old_id} → new={new_id} failed: {e}")
+
     # ── Delivery ──────────────────────────────────────────────────────────────
 
     TRANSIENT_RETRY_MIN   = 2    # minutes to wait after a network error/timeout
@@ -380,6 +390,8 @@ class AutoQuizScheduler:
             except RetryAfter as e:
                 logger.warning(f"[SCHEDULER] admin alerts: flood limit, stopping this round ({e})")
                 break
+            except ChatMigrated as e:
+                await self._move_migrated_group(chat_id, e.new_chat_id)
             except Exception as e:
                 err = str(e).lower()
                 if any(kw_ in err for kw_ in self._INACTIVE_ERRORS):
@@ -558,6 +570,11 @@ class AutoQuizScheduler:
                         await asyncio.to_thread(self.db.update_group_quiz_schedule, chat_id, max(1.0, wait_s / 60 + 0.5))
                     except Exception:
                         pass
+                failed += 1
+
+            except ChatMigrated as e:
+                if self.db:
+                    await self._move_migrated_group(chat_id, e.new_chat_id)
                 failed += 1
 
             except Exception as e:

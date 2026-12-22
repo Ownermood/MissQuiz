@@ -828,6 +828,16 @@ class DatabaseManager:
         result = self.groups_col.delete_one({"chat_id": chat_id})
         return result.deleted_count > 0
 
+    def move_migrated_group(self, old_id: int, new_id: int) -> None:
+        """Group became a supergroup: keep only the new chat_id.
+        An existing new record is left as is; the old one goes last, so a
+        failure in between never loses the group."""
+        old = self.groups_col.find_one({"chat_id": old_id}, {"_id": 0, "title": 1, "username": 1}) or {}
+        if not self.groups_col.find_one({"chat_id": new_id}, {"_id": 1}):
+            self.register_group_interaction(new_id, title=old.get("title") or "",
+                                            username=old.get("username") or "")
+        self.remove_inactive_group(old_id)
+
     # ── Developers ────────────────────────────────────────────────────────────
 
     def get_all_developers(self) -> List[Dict]:

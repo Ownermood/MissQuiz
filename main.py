@@ -139,11 +139,12 @@ def run_polling_mode(config: Config):
                         pass
                     continue
                 valid_groups.append(g)
+                if g.get("active_status") == "inactive":
+                    continue   # not cached: a re-add must run the upsert that reactivates it
                 # Seed passive-registration session cache so startup groups
                 # don't cause an upsert on first message (title already current)
                 bot._seen_groups.add(cid)
-                if cid not in quiz_mgr.active_chats:
-                    quiz_mgr.active_chats.append(cid)
+                quiz_mgr.active_chats.add(cid)
 
             logger.info(
                 f"✅ Startup group sync: {len(valid_groups)} valid groups loaded"
